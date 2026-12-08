@@ -11,6 +11,6 @@ def calculate(data):
     if not isinstance(data, list) or not data or len(data) > MAX_ITEMS:
         raise ValueError(f"Ожидается список из 1–{MAX_ITEMS} чисел")
     if any(type(n) is not int or not MIN_VALUE <= n <= MAX_VALUE for n in data):
-        raise ValueError("Элементы должны быть целыми числами в пределах ±1000000")
+        raise ValueError("Ожидаются целые числа в пределах ±1000000")
     return dict(count=len(data), total=sum(data), min=min(data), max=max(data))
 

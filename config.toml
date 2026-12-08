@@ -1,0 +1,10 @@
+[auth]
+username = "student"
+password = "practice24"
+
+[server]
+host = "127.0.0.1"
+port = 5000
+test_mode = false
+timeout_seconds = 10
+
