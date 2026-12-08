@@ -2,6 +2,7 @@
 
 ```mermaid
 erDiagram
+    direction LR
     ENTITY |o--o{ ASSIGNMENT : "entity → identifier"
     ASSIGNMENT |o--o{ FEEDBACK : "assignment → identifier"
     ENTITY {
