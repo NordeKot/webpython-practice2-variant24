@@ -2,7 +2,9 @@
 
 from http import HTTPStatus
 
-from sqlalchemy import URL, and_, create_engine, event, select
+from sqlalchemy import (
+    URL, and_, create_engine, delete, event, or_, select, update,
+)
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 
@@ -63,14 +65,11 @@ class SQLiteStore:
         with self.session() as session:
             return [record(table, row) for row in session.scalars(query)]
 
-    def insert(self, table, row, feedback=None):
-        """Сохранить запись и её результат в одной транзакции."""
+    def insert(self, table, row):
+        """Сохранить новую запись."""
         try:
             with self.session.begin() as session:
                 session.add(TABLES[table](**row))
-                if feedback is not None:
-                    session.flush()
-                    session.add(Feedback(**feedback))
         except IntegrityError as error:
             if error.orig.sqlite_errorname == FOREIGN_KEY_ERROR:
                 raise StoreError(HTTPStatus.NOT_FOUND,
@@ -80,12 +79,52 @@ class SQLiteStore:
 
     def delete(self, table, identifier):
         """Удалить запись с соблюдением ограничений внешних ключей."""
+        entity_type = TABLES[table]
+        query = delete(entity_type).where(entity_type.identifier == identifier)
+        if table == "assignment":
+            query = query.where(Assignment.stage.is_distinct_from("running"))
         try:
             with self.session.begin() as session:
-                session.delete(find(session, table, identifier))
+                if session.execute(query).rowcount:
+                    return
+                find(session, table, identifier)
+                raise StoreError(HTTPStatus.CONFLICT, "Задача выполняется")
         except IntegrityError as error:
             raise StoreError(HTTPStatus.CONFLICT,
                              "У записи есть задачи") from error
+
+    def claim(self, now, lease_seconds):
+        """Атомарно захватить ожидающую или оставленную после сбоя задачу."""
+        ready = or_(
+            Assignment.stage == "queued",
+            and_(Assignment.stage == "running",
+                 Assignment.triggered <= now - lease_seconds),
+        )
+        candidate = (
+            select(Assignment.identifier).where(ready)
+            .order_by(Assignment.created, Assignment.identifier)
+            .limit(1).scalar_subquery()
+        )
+        query = (
+            update(Assignment).where(Assignment.identifier == candidate)
+            .values(stage="running", triggered=now).returning(Assignment)
+        )
+        with self.session.begin() as session:
+            task = session.scalars(query).one_or_none()
+            return None if task is None else record("assignment", task)
+
+    def finish(self, identifier, started, feedback):
+        """Записать конечный статус и результат текущего исполнителя."""
+        query = (
+            update(Assignment)
+            .where(Assignment.identifier == identifier,
+                   Assignment.stage == "running",
+                   Assignment.triggered == started)
+            .values(stage=feedback["stage"])
+        )
+        with self.session.begin() as session:
+            if session.execute(query).rowcount:
+                session.add(Feedback(**feedback))
 
     def report(self, cutoff):
         """Выполнить формулу (24) одним SQL-запросом."""

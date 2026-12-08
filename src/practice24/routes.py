@@ -89,7 +89,7 @@ def get_entity():
 
 @api.put("/make-assignment/<identifier>")
 def create_assignment(identifier):
-    """Запустить и создать Assignment."""
+    """Поставить Assignment в очередь."""
     row = model().create_assignment(integer(identifier), creation("assignment"))
     return reply(element("assignment", row))
 

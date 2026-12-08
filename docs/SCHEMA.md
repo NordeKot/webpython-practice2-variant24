@@ -43,6 +43,10 @@ erDiagram
 API создаёт один результат на запуск, а схема базы и отчёт поддерживают
 несколько результатов на одну задачу.
 
+В версии WebM → WebP поле Assignment.parameter содержит WebM в Base64,
+а Feedback.output содержит миниатюру WebP в Base64. Очередь использует
+Assignment.stage и Assignment.triggered из той же ER-схемы.
+
 ## Формула (24)
 
 ```sql

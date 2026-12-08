@@ -11,11 +11,11 @@ from hypothesis.stateful import (
 
 from practice24.client import ApiError
 
-from .support import live_server
+from .support import live_server, parameter
 
 KEYS = st.integers(-2, 3)
 TAGS = st.text(alphabet="aб<&🙂", max_size=5)
-PARAMETERS = st.sampled_from(["[1]", "[2]", "[3]"])
+PARAMETERS = st.sampled_from([parameter(k) for k in ("a", "b", "c")])
 
 
 class ApiMachine(RuleBasedStateMachine):
@@ -24,7 +24,8 @@ class ApiMachine(RuleBasedStateMachine):
     def __init__(self):
         super().__init__()
         self.resources = ExitStack()
-        self.api, self.clock, _ = self.resources.enter_context(live_server())
+        self.api, self.clock, app = self.resources.enter_context(live_server())
+        self.worker = app.extensions["practice24_worker"]
         self.entities = {}
         self.assignments = {}
         self.results = {}
@@ -44,6 +45,8 @@ class ApiMachine(RuleBasedStateMachine):
         """Провести запись через все маршруты хотя бы раз за сценарий."""
         self.add_entity(key, tags)
         self.add_assignment(key, key, tags, parameter)
+        self.check_assignments(key, key, tags)
+        self.process_next()
         self.check_assignments(key, key, tags)
         self.remove_entity(key)
         self.clock.value += 300
@@ -89,16 +92,30 @@ class ApiMachine(RuleBasedStateMachine):
             status = HTTPStatus.CONFLICT
         else:
             now = self.clock()
-            row = dict(data, identifier=key, stage="done",
-                       created=now, triggered=now)
+            row = dict(data, identifier=key, stage="queued",
+                       created=now, triggered=None)
             assert self.api.create_assignment(key, data) == row
             self.assignments[key] = row
+            return
+        self.expect_error(status, self.api.create_assignment, key, data)
+
+    @rule()
+    def process_next(self):
+        """Сравнить обработку одного задания из очереди с моделью."""
+        queued = [r for r in self.assignments.values()
+                  if r["stage"] == "queued"]
+        assert self.worker.run_once() == bool(queued)
+        if queued:
+            row = min(queued, key=lambda r: (r["created"], r["identifier"]))
+            key = row["identifier"]
+            now = self.clock()
+            row.update(stage="done", triggered=now)
             self.results[key] = dict(
                 identifier=key, assignment=key, created=now, output="test-mode",
                 stage="done", exception="", cache_hit=0, duration=0,
             )
-            return
-        self.expect_error(status, self.api.create_assignment, key, data)
+            assert self.api.get_assignment(key) == row
+            assert self.api.get_feedback(key) == self.results[key]
 
     @rule(key=KEYS)
     def remove_assignment(self, key):
@@ -109,7 +126,7 @@ class ApiMachine(RuleBasedStateMachine):
             return
         assert self.api.delete_assignment(key) == {"identifier": key}
         del self.assignments[key]
-        del self.results[key]
+        self.results.pop(key, None)
         self.expect_error(HTTPStatus.NOT_FOUND, self.api.get_feedback, key)
 
     @rule(key=KEYS, locale=TAGS)
@@ -148,8 +165,8 @@ class ApiMachine(RuleBasedStateMachine):
         """Сравнить множество троек и проверить отсутствие дублей."""
         expected = set()
         for key, row in self.assignments.items():
-            result = self.results[key]
-            if self.clock() - result["created"] < 300:
+            result = self.results.get(key)
+            if result and self.clock() - result["created"] < 300:
                 expected.add((row["parameter"], 0, result["output"]))
             else:
                 expected.add((row["parameter"], None, None))
@@ -168,4 +185,3 @@ class ApiMachine(RuleBasedStateMachine):
 TestApi = ApiMachine.TestCase
 TestApi.settings = settings(max_examples=30, stateful_step_count=18,
                             deadline=None)
-

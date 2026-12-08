@@ -11,3 +11,5 @@ dist/
 *.sqlite*
 .vscode/
 .DS_Store
+examples/media/
+examples/out/

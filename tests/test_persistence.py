@@ -6,7 +6,7 @@ from practice24.model import Model
 from practice24.orm import Assignment, Feedback
 from practice24.storage import SQLiteStore
 
-from .support import live_server
+from .support import live_server, parameter
 
 
 @given(key=st.integers(-10, 10), text=st.text(alphabet="б<&\r🙂", max_size=8))
@@ -17,17 +17,20 @@ def test_reopen_database(key, text):
         original = app.extensions["practice24_model"]
         path = original.store.engine.url.database
         entity = api.create_entity(key, {"platform": text})
-        data = {"entity": key, "parameter": "[5]"}
+        data = {"entity": key, "parameter": parameter("persist")}
         assignment = api.create_assignment(key, data)
-        feedback = api.get_feedback(key)
 
         original.store.engine.dispose()
         second = SQLiteStore(path)
-        app.extensions["practice24_model"] = Model(second, clock, None)
+        app.extensions["practice24_model"] = Model(second, clock)
         try:
             assert api.get_entity(key) == entity
             assert api.get_assignment(key) == assignment
-            assert api.get_feedback(key) == feedback
+            worker = app.extensions["practice24_worker"]
+            worker.store = second
+            assert worker.run_once()
+            assert api.get_assignment(key)["stage"] == "done"
+            assert api.get_feedback(key)["output"] == "test-mode"
             assert entity["platform"] == text
         finally:
             second.engine.dispose()
@@ -39,10 +42,12 @@ def test_report_distinct_and_optional_feedback(key):
     """Проверить несколько результатов, дубликаты и отсутствие результата."""
     with live_server() as (api, clock, app):
         api.create_entity(key, {})
-        data = dict(entity=key, parameter="[5]")
+        data = dict(entity=key, parameter=parameter("report"))
         api.create_assignment(key, data)
         api.create_assignment(key + 1, data)
-        store = app.extensions["practice24_model"].store
+        worker = app.extensions["practice24_worker"]
+        assert worker.run_once() and worker.run_once()
+        store = worker.store
         with store.session.begin() as session:
             session.add(Assignment(identifier=key + 2, **data))
             session.add(Feedback(identifier=key + 2, assignment=key,

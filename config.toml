@@ -6,8 +6,9 @@ password = "practice24"
 host = "127.0.0.1"
 port = 5000
 test_mode = false
-timeout_seconds = 10
+timeout_seconds = 20
+ffmpeg_path = "ffmpeg"
 
 
 [storage]
-path = "practice24.sqlite3"
+path = "thumbnails.sqlite3"

@@ -1,15 +1,20 @@
 """Генерируемые проверки HTTP, XML и реального subprocess."""
 
+import subprocess
+from base64 import b64decode, b64encode
 from http import HTTPStatus
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from urllib.request import Request, urlopen
 
 import pytest
 from hypothesis import given, settings, strategies as st
 
 from practice24.client import ApiClient, ApiError
+from practice24.coursework import is_webp
 from practice24.xmlio import parse
 
-from .support import live_server
+from .support import WEBM_HEADER, live_server
 
 BAD_REQUESTS = st.sampled_from([
     ("PUT", "make-entity/1", b"<entity>", 400),
@@ -24,7 +29,13 @@ BAD_REQUESTS = st.sampled_from([
     ("GET", "fetch-entity", None, 400),
     ("GET", "fetch-entity?identifier=1&identifier=2", None, 400),
     ("DELETE", "list-report", None, 405),
-    ("POST", "list-entity", b"x" * 65_537, 413),
+    ("POST", "list-entity", b"x" * 1_025, 413),
+    ("PUT", "make-assignment/1",
+     b"<assignment><entity>1</entity><parameter>!</parameter></assignment>",
+     400),
+    ("PUT", "make-assignment/1",
+     b"<assignment><entity>1</entity><parameter>YQ==</parameter></assignment>",
+     400),
 ])
 
 
@@ -33,7 +44,8 @@ BAD_REQUESTS = st.sampled_from([
 def test_invalid_requests(case):
     """Валидировать XML, размеры, параметры пути и метод."""
     method, route, body, status = case
-    with live_server() as (api, _, _):
+    with live_server() as (api, _, app):
+        app.config["MAX_CONTENT_LENGTH"] = 1_024
         with pytest.raises(ApiError) as error:
             api.request(method, route, body)
         assert error.value.status == status
@@ -69,26 +81,39 @@ def test_auth(case):
             assert parse(response.read()).tag == "records"
 
 
-@given(st.integers(-100, 100), st.booleans())
-@settings(max_examples=6, deadline=None)
-def test_subprocess(value, valid):
-    """Получить stdout CLI и сохранить сведения об ошибочном вводе."""
-    with live_server(test_mode=False) as (api, _, _):
-        api.create_entity(1, {})
-        parameter = f"[{value}]" if valid else "not-json"
-        row = api.create_assignment(2, {"entity": 1, "parameter": parameter})
-        feedback = api.get_feedback(2)
-        assert row["stage"] == feedback["stage"]
-        if valid:
-            import json
 
-            assert row["stage"] == "done"
-            assert json.loads(feedback["output"]) == {
-                "count": 1, "total": value, "min": value, "max": value,
-            }
+def make_video(size):
+    """Создать WebM со случайным размером кадра для сквозной проверки."""
+    with TemporaryDirectory() as directory:
+        path = Path(directory) / "test.webm"
+        subprocess.run(
+            ["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
+             "-i", f"color=blue:size={size}:rate=1:duration=1",
+             "-c:v", "libvpx", "-threads", "1", str(path)],
+            check=True, timeout=15,
+        )
+        return path.read_bytes()
+
+
+@given(st.sampled_from(["320x180", "180x320", "640x360"]), st.booleans())
+@settings(max_examples=6, deadline=None)
+def test_subprocess(size, valid):
+    """Дождаться настоящего расчёта или получить диагностический Feedback."""
+    video = make_video(size) if valid else WEBM_HEADER
+    parameter = b64encode(video).decode("ascii")
+    with live_server(test_mode=False) as (api, _, app):
+        api.create_entity(1, {})
+        row = api.create_assignment(2, {"entity": 1, "parameter": parameter})
+        assert row["stage"] == "queued"
+        assert app.extensions["practice24_worker"].run_once()
+        feedback = api.get_feedback(2)
+        assert api.get_assignment(2)["stage"] == feedback["stage"]
+        if valid:
+            assert feedback["stage"] == "done"
+            thumbnail = b64decode(feedback["output"], validate=True)
+            assert is_webp(thumbnail)
             assert feedback["exception"] == ""
         else:
-            assert row["stage"] == "failed"
+            assert feedback["stage"] == "failed"
             assert feedback["output"] == ""
             assert feedback["exception"]
-

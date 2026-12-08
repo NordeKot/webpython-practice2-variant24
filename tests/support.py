@@ -1,5 +1,6 @@
 """Сервер на временном порту для проверок через реальный HTTP."""
 
+from base64 import b64encode
 from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
@@ -12,6 +13,12 @@ from practice24.client import ApiClient
 from practice24.web import create_app
 
 NOW = 1_800_000_000
+WEBM_HEADER = bytes.fromhex("1a45dfa3 87 4282 84 7765626d")
+
+
+def parameter(suffix):
+    """Сформировать вход для тестового режима с заголовком WebM."""
+    return b64encode(WEBM_HEADER + suffix.encode("ascii")).decode("ascii")
 
 
 class Clock:

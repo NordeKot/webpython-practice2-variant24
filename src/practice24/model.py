@@ -1,15 +1,15 @@
 """Публичные функции слоя данных, соответствующие методам клиента."""
 
+from .coursework import decode_parameter
 from .schema import FIELDS, REPORT, WINDOW_SECONDS
 
 
 class Model:
-    """Объединить хранилище, часы и исполнителя вычислительных задач."""
+    """Предоставить операции HTTP API с данными и очередью."""
 
-    def __init__(self, store, clock, execute):
+    def __init__(self, store, clock):
         self.store = store
         self.clock = clock
-        self.execute = execute
 
     def create_entity(self, identifier, data):
         """Создать Entity."""
@@ -33,17 +33,12 @@ class Model:
         return self.store.get("entity", identifier)
 
     def create_assignment(self, identifier, data):
-        """Выполнить задачу и сохранить Assignment вместе с Feedback."""
+        """Сохранить задачу в очереди и вернуть её начальное состояние."""
+        decode_parameter(data["parameter"])
         self.store.get("entity", data["entity"])
-        started = int(self.clock())
-        output, error, duration = self.execute(data["parameter"])
-        stage = "failed" if error else "done"
-        row = dict(tags=None, created=started)
-        row.update(data, identifier=identifier, triggered=started, stage=stage)
-        feedback = dict(identifier=identifier, assignment=identifier,
-                        created=int(self.clock()), cache_hit=0, stage=stage,
-                        output=output, exception=error, duration=duration)
-        self.store.insert("assignment", row, feedback)
+        row = dict(tags=None, created=int(self.clock()))
+        row.update(data, identifier=identifier, triggered=None, stage="queued")
+        self.store.insert("assignment", row)
         return row
 
     def delete_assignment(self, identifier):

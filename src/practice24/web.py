@@ -11,11 +11,16 @@ from time import time
 from flask import Flask, request
 from werkzeug.exceptions import HTTPException
 
+from .coursework import MAX_BASE64_LENGTH
 from .model import Model
 from .routes import api, reply
-from .runner import execute
+from .runner import PROCESS_GRACE_SECONDS, execute
 from .storage import SQLiteStore, StoreError
+from .worker import Worker
 from .xmlio import element
+
+MAX_REQUEST_BYTES = MAX_BASE64_LENGTH + 4096
+LEASE_MARGIN_SECONDS = 30
 
 
 def create_app(config_path="config.toml", *, clock=time):
@@ -24,13 +29,18 @@ def create_app(config_path="config.toml", *, clock=time):
     with config_path.open("rb") as stream:
         settings = tomllib.load(stream)
     app = Flask(__name__)
-    app.config.update(MAX_CONTENT_LENGTH=65_536, SETTINGS=settings)
-    runner = partial(execute, test_mode=settings["server"]["test_mode"],
-                     timeout=settings["server"]["timeout_seconds"])
+    app.config.update(MAX_CONTENT_LENGTH=MAX_REQUEST_BYTES, SETTINGS=settings)
+    server = settings["server"]
+    timeout = server["timeout_seconds"]
+    if type(timeout) is not int or timeout <= 0:
+        raise ValueError("timeout_seconds должен быть положительным целым")
+    runner = partial(execute, test_mode=server["test_mode"], timeout=timeout,
+                     ffmpeg=server.get("ffmpeg_path", "ffmpeg"))
     database = config_path.parent / settings["storage"]["path"]
-    app.extensions["practice24_model"] = Model(
-        SQLiteStore(database), clock, runner,
-    )
+    store = SQLiteStore(database)
+    lease = timeout + PROCESS_GRACE_SECONDS + LEASE_MARGIN_SECONDS
+    app.extensions["practice24_model"] = Model(store, clock)
+    app.extensions["practice24_worker"] = Worker(store, clock, runner, lease)
     app.register_blueprint(api)
     app.before_request(partial(authorize, settings["auth"]))
     app.register_error_handler(HTTPException, http_error)
@@ -88,7 +98,8 @@ def main():
     args = parser.parse_args()
     app = create_app(args.config)
     server = app.config["SETTINGS"]["server"]
-    app.run(host=server["host"], port=server["port"])
+    with app.extensions["practice24_worker"].background():
+        app.run(host=server["host"], port=server["port"], use_reloader=False)
 
 
 if __name__ == "__main__":

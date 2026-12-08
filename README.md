@@ -1,65 +1,66 @@
 # Практическая работа №2 · вариант 24
 
-РТУ МИРЭА, ИКБО-71-24. Методичка, стр. 87–89, рисунок 24 и таблица 24.
-Проект принимает вычислительные задачи через HTTP, запускает отдельную CLI-утилиту и сохраняет задачи и результаты в SQLite.
+HTTP API для асинхронной генерации миниатюр WebP из видео WebM.
 
-Вычислительная утилита этого этапа формирует сводку целых чисел.
+Flask принимает WebM по HTTP, сохраняет задание в файловой SQLite и сразу отвечает, что задача поставлена в очередь. Фоновый поток запускает Python-утилиту через `subprocess`. Утилита берёт первый видеокадр, уменьшает его до размера не больше 320×180 с сохранением пропорций и записывает WebP в стандартный вывод. Маленькие кадры сохраняют исходный размер.
 
 - [ER-диаграмма и формула отчёта](docs/SCHEMA.md)
-- [Проверки этапа 2](docs/STAGE2.md) · [Проверки этапа 3](docs/STAGE3.md)
+- [Актуальные тесты и покрытие](docs/WEBP.md)
+- [История этапа 2](docs/STAGE2.md) · [история этапа 3](docs/STAGE3.md)
 
 ## Запуск на macOS
 
-1. Создание виртуального окружения и установка зависимостей.
+Системные зависимости: Python 3.11+, SQLite 3.35+ и FFmpeg с кодеками
+`libwebp` и `libvpx`. Установка FFmpeg через
+[Homebrew](https://formulae.brew.sh/formula/ffmpeg-full):
 
-   ```sh
-   python3 --version
-   python3 -m venv .venv
-   source .venv/bin/activate
-   python -m pip install -e . -r requirements-dev.txt
-   ```
+```sh
+brew install ffmpeg-full
+export PATH="$(brew --prefix ffmpeg-full)/bin:$PATH"
+```
 
-2. Запуск утилиты на пяти примерах.
+Установка проекта:
 
-   ```sh
-   for file in examples/input-*.json; do
-     echo "$file"
-     ./run.sh compute "$file"
-   done
-   ```
+```sh
+git clone https://github.com/NordeKot/webpython-practice2-variant24.git
+cd webpython-practice2-variant24
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e . -r requirements-dev.txt
+```
 
-3. Запуск сервера.
+### Генерация WebP из файла
 
-   ```sh
-   ./run.sh serve
-   ```
+Скрипт ниже создаёт пять входных файлов и запускает утилиту для каждого видео.
+Утилита пишет WebP в стандартный вывод, ошибки выводятся в stderr.
 
-4. Пример создания записи и задачи через HTTP.
+```sh
+python examples/make_videos.py
+mkdir -p examples/out
+for video in examples/media/*.webm; do
+  name="$(basename "$video" .webm)"
+  ./run.sh compute "$video" > "examples/out/$name.webp"
+done
+```
 
-   ```sh
-   curl -i -u student:practice24 -X PUT \
-     -H 'Content-Type: application/xml' \
-     --data '<entity><locale>ru</locale><platform>macOS</platform></entity>' \
-     http://127.0.0.1:5000/api/make-entity/1
+### Запуск HTTP API
 
-   curl -i -u student:practice24 -X PUT \
-     -H 'Content-Type: application/xml' \
-     --data '<assignment><entity>1</entity><parameter>[2,3,7]</parameter></assignment>' \
-     http://127.0.0.1:5000/api/make-assignment/2
+```sh
+./run.sh serve
+```
 
-   curl -i -u student:practice24 \
-     'http://127.0.0.1:5000/api/fetch-feedback?identifier=2'
+Пример HTTP-клиента из второго терминала в папке проекта:
 
-   curl -i -u student:practice24 -X POST http://127.0.0.1:5000/api/list-report
-   ```
+```sh
+source .venv/bin/activate
+python examples/api_demo.py examples/media/01-wide.webm examples/out/from-api.webp
+```
 
-   В `Feedback.output` ожидается JSON `{"count": 3, "max": 7, "min": 2, "total": 12}` внутри XML. При повторном запросе используются свободные идентификаторы.
+Клиент создаёт задачу, опрашивает её состояние и сохраняет полученную миниатюру.
 
 ## Контракт HTTP и методы клиента
 
-Все пути ниже начинаются с `/api/`. Фигурные скобки обозначают сегмент пути,
-например `make-entity/1`. Методы класса `ApiClient` совпадают по именам
-с публичными методами `Model`. В методах поиска передавай `{}` для пустого фильтра.
+Все пути начинаются с `/api/`. Фигурные скобки обозначают сегмент пути, например `make-entity/1`. Методы `ApiClient` совпадают по именам с публичными методами `Model`. В методах поиска используется `{}` для пустого фильтра.
 
 | № | HTTP | Путь после `/api/` | Вход | `ApiClient` / `Model` |
 |---|---|---|---|---|
@@ -75,33 +76,47 @@
 | 3.2 | GET | `fetch-feedback` | query `identifier` | `get_feedback(identifier)` |
 | 4.1 | POST | `list-report` | без параметров | `recent_feedback()` |
 
-- Заголовок запроса `Authorization: Basic …` содержит Base64 от `логин:пароль`, RFC 7617. `curl -u` и `ApiClient` формируют его сами. Без верных данных сервер возвращает `401` и `WWW-Authenticate: Basic realm="practice24", charset="UTF-8"`.
-- При XML-теле укажи `Content-Type: application/xml`. Допускается `text/xml`. Ответы имеют `Content-Type: application/xml; charset=utf-8`. Клиент отправляет `Accept: application/xml`.
-- Успешные операции возвращают `200 OK`, включая создание и удаление. Для ошибочных запросов с верной авторизацией введены XML-ошибки с HTTP-статусами `400` (входные данные), `404` (отсутствие записи/маршрута), `405` (метод), `409` (повтор ID или зависимые записи), `413` (тело больше 64 КиБ), `415` (MIME). Сбой расчёта сохраняется в `Feedback` с `stage=failed`; HTTP-операция создания при этом успешна.
-- У `entity` при создании допустимы `created`, `ip`, `locale`, `platform`. У `assignment` обязательны `entity` и `parameter`, дополнительно допустимы `created` и `tags`. Сервер заполняет `triggered` и `stage` и создаёт одну запись `feedback` с идентификатором задачи. Форматы имён XML-элементов, фильтров и прикладных ошибок конкретизированы в проекте.
-- Поиск принимает `<filter/>` или, например, `<filter><locale>ru</locale></filter>`. Все переданные условия объединяются через AND. Поле родителя при поиске задач и результатов задаётся путём. Выборки возвращают `<records>` со строками по возрастанию идентификатора. Удаление возвращает элемент записи только с `identifier`.
-- Время хранится в Unix-секундах, `duration` в миллисекундах, `cache_hit=0` при создании результата. SQLite запрещает удалять `Entity` с задачами и каскадно удаляет `Feedback` при удалении `Assignment`. Во внешних XML-ответах отсутствующее значение записывается как `<поле null="true" />`.
+- Заголовок `Authorization: Basic …` содержит Base64 пары `логин:пароль` (RFC 7617). Без верных данных сервер возвращает `401` и `WWW-Authenticate: Basic realm="practice24", charset="UTF-8"`.
+- При XML-теле используется `Content-Type: application/xml`. Допускается `text/xml`. Ответы имеют `Content-Type: application/xml; charset=utf-8`. Клиент отправляет `Accept: application/xml`.
+- У `entity` при создании допустимы `created`, `ip`, `locale`, `platform`. У `assignment` обязательны `entity` и `parameter`, дополнительно допустимы `created` и `tags`. В `parameter` передаются байты WebM в стандартном Base64 без пробелов. Максимум 8 МиБ на исходный WebM. Сервер проверяет заголовок контейнера до постановки в очередь, а FFmpeg разбирает видео уже в фоне.
+- Создание задачи возвращает `200 OK` и `stage=queued`. Это начальное состояние, даже если на момент получения ответа фоновый поток уже забрал задачу. Дальше `fetch-assignment` показывает `running`, `done` или `failed`. До завершения `fetch-feedback` возвращает `404`. Идентификатор Feedback совпадает с идентификатором задачи.
+- Для `done` поле `Feedback.output` содержит Base64 WebP. Для `failed` оно пустое, а причина записана в `Feedback.exception`. Тестовый режим сохраняет строку `test-mode` вместо изображения.
+- Успешные операции возвращают `200 OK`. С корректной авторизацией возможны XML-ошибки `400` (неверные данные), `404` (запись или маршрут отсутствует), `405` (метод), `409` (повтор ID, зависимые записи или выполняемая задача), `413` (размер HTTP-тела), `415` (MIME).
+- Поиск принимает `<filter/>` или, например, `<filter><stage>done</stage></filter>`. Все условия объединяются через AND. Родитель при поиске задач и результатов задаётся путём. Выборки возвращают `<records>` в порядке идентификаторов. Удаление возвращает элемент только с `identifier`.
+- `created` и `triggered` хранят Unix-секунды, `duration` хранит миллисекунды, `cache_hit=0`. У ожидающей задачи `triggered` отсутствует. Пустое значение в XML имеет вид `<поле null="true" />`.
+- SQLite запрещает удаление Entity с задачами и каскадно удаляет Feedback при удалении Assignment. Вычисляющаяся задача защищена от удаления. Готовые и ожидающие задачи удаляются через `discard-assignment`.
 
-Пример клиента в отдельном терминале с активной средой:
+Пример XML задания до отправки:
 
-```sh
-python -c 'from practice24.client import ApiClient; print(ApiClient("http://127.0.0.1:5000", "student", "practice24").list_entity({}))'
+```xml
+<assignment>
+    <entity>1</entity>
+    <parameter>ЗДЕСЬ_BASE64_ОТ_ФАЙЛА_WEBM</parameter>
+</assignment>
 ```
+
+`GET /api/fetch-assignment?identifier=2` читает статус задачи, а `GET /api/fetch-feedback?identifier=2` читает результат. `POST /api/list-report` строит XML по формуле (24). Поля отчёта `parameter` и `output` содержат те же текстовые Base64, что и в исходных записях.
+
+## Как обрабатывается очередь
+
+HTTP-сервер и исполнитель работают в отдельных потоках. Исполнитель атомарно захватывает задачу в SQLite, освобождает транзакцию и запускает утилиту. По завершении он одной транзакцией меняет состояние и добавляет Feedback. Ожидающие задачи переживают перезапуск. Если процесс остановлен посреди расчёта, другой запуск может захватить задачу после истечения срока захвата. Запоздалый результат предыдущего запуска отбрасывается.
 
 ## Настройки
 
-Путь к файлу настроек задаёт `./run.sh serve --config config.toml`.
-Путь к базе разрешается относительно папки этого файла.
+Путь к файлу настроек задаёт `./run.sh serve --config config.toml`. Путь к базе разрешается относительно папки этого файла.
 
 | Поле TOML | Значение по умолчанию | Назначение |
 |---|---|---|
-| `auth.username` | `student` | локальный демонстрационный логин |
-| `auth.password` | `practice24` | локальный демонстрационный пароль |
+| `auth.username` | `student` | логин HTTP Basic Auth |
+| `auth.password` | `practice24` | пароль HTTP Basic Auth |
 | `server.host` | `127.0.0.1` | адрес Flask |
 | `server.port` | `5000` | порт Flask |
-| `server.test_mode` | `false` | `true` сохраняет результат `test-mode` без запуска процесса |
-| `server.timeout_seconds` | `10` | предел времени вычисления |
-| `storage.path` | `practice24.sqlite3` | файл SQLite, таблицы создаются при запуске |
+| `server.test_mode` | `false` | `true` сохраняет `test-mode` без CLI и FFmpeg |
+| `server.timeout_seconds` | `20` | тайм-аут запуска FFmpeg |
+| `server.ffmpeg_path` | `ffmpeg` | имя из PATH или абсолютный путь к FFmpeg |
+| `storage.path` | `thumbnails.sqlite3` | файл SQLite для задач WebM |
+
+Для CLI есть отдельные параметры `./run.sh compute input.webm --ffmpeg ffmpeg --timeout 20`.
 
 ## Сборка и тестирование
 
@@ -112,6 +127,4 @@ python -m coverage report -m
 python -m coverage html
 ```
 
-Открой `htmlcov/index.html` для детализации. Для сравнения двух реализаций
-возьми этап 2 из истории (`git log --oneline`) и запусти те же команды
-в отдельном checkout. Сгенерированные артефакты перечислены в `.gitignore`.
+В отчёте `htmlcov/index.html` видны проверенные строки и ветви.
