@@ -31,7 +31,8 @@ def live_server(test_mode=True):
         config.write_text(
             '[auth]\nusername = "student"\npassword = "practice24"\n'
             f'[server]\ntest_mode = {str(test_mode).lower()}\n'
-            'timeout_seconds = 10\n', encoding="utf-8",
+            'timeout_seconds = 10\n[storage]\npath = "test.sqlite3"\n',
+            encoding="utf-8",
         )
         clock = Clock()
         app = create_app(config, clock=clock)
@@ -46,4 +47,4 @@ def live_server(test_mode=True):
             server.shutdown()
             thread.join()
             server.server_close()
-
+            app.extensions["practice24_model"].store.engine.dispose()

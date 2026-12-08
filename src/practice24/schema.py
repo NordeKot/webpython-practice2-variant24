@@ -13,8 +13,6 @@ FIELDS = {
                      duration=int),
 }
 REPORT = dict(parameter=str, cache_hit=int, output=str)
-PARENTS = {"assignment": ("entity", "entity"),
-           "feedback": ("assignment", "assignment")}
 CREATE_FIELDS = {
     "entity": ("created", "ip", "locale", "platform"),
     "assignment": ("entity", "parameter", "created", "tags"),
@@ -27,4 +25,3 @@ def integer(value):
     if not INTEGER_MIN <= number <= INTEGER_MAX:
         raise ValueError("Целое число вне диапазона SQLite")
     return number
-

@@ -11,22 +11,26 @@ from time import time
 from flask import Flask, request
 from werkzeug.exceptions import HTTPException
 
-from .memory import MemoryStore, StoreError
 from .model import Model
 from .routes import api, reply
 from .runner import execute
+from .storage import SQLiteStore, StoreError
 from .xmlio import element
 
 
 def create_app(config_path="config.toml", *, clock=time):
     """Загрузить настройки и создать приложение."""
-    with Path(config_path).open("rb") as stream:
+    config_path = Path(config_path)
+    with config_path.open("rb") as stream:
         settings = tomllib.load(stream)
     app = Flask(__name__)
     app.config.update(MAX_CONTENT_LENGTH=65_536, SETTINGS=settings)
     runner = partial(execute, test_mode=settings["server"]["test_mode"],
                      timeout=settings["server"]["timeout_seconds"])
-    app.extensions["practice24_model"] = Model(MemoryStore(), clock, runner)
+    database = config_path.parent / settings["storage"]["path"]
+    app.extensions["practice24_model"] = Model(
+        SQLiteStore(database), clock, runner,
+    )
     app.register_blueprint(api)
     app.before_request(partial(authorize, settings["auth"]))
     app.register_error_handler(HTTPException, http_error)
@@ -89,4 +93,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

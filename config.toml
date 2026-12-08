@@ -8,3 +8,6 @@ port = 5000
 test_mode = false
 timeout_seconds = 10
 
+
+[storage]
+path = "practice24.sqlite3"

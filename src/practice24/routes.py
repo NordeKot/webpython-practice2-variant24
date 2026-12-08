@@ -5,6 +5,7 @@ from http import HTTPStatus
 from flask import Blueprint, Response, current_app, request
 
 from .schema import CREATE_FIELDS, FIELDS, integer
+from .storage import StoreError
 from .xmlio import collection, element, fields, parse, serialize
 
 api = Blueprint("api", __name__, url_prefix="/api")
@@ -24,8 +25,6 @@ def model():
 def read_body(root, types):
     """Проверить MIME запроса, формат XML и названия полей."""
     if request.mimetype not in {"application/xml", "text/xml"}:
-        from .memory import StoreError
-
         raise StoreError(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "Ожидается XML")
     return fields(parse(request.get_data()), root, types)
 
@@ -135,4 +134,3 @@ def get_feedback():
 def recent_feedback():
     """Построить отчёт без параметров."""
     return reply(collection("report", model().recent_feedback()))
-
